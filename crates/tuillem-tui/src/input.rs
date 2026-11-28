@@ -5,6 +5,7 @@ use ratatui::{
     text::{Line, Span},
     widgets::{Block, Borders, Paragraph, Wrap},
 };
+use unicode_width::UnicodeWidthStr;
 
 use crate::theme::Theme;
 
@@ -246,8 +247,9 @@ impl Default for Input {
     }
 }
 
-/// Compute visual (x, y) cursor position by simulating word wrapping.
-/// Matches ratatui's `Wrap { trim: false }` behavior.
+/// Compute visual (x, y) cursor position in terminal cells by simulating word wrapping.
+/// Mirrors ratatui 0.30's private `WordWrapper` (`Wrap { trim: false }`);
+/// unlike ratatui, words are split only on `' '`.
 fn compute_cursor_pos(text: &str, byte_pos: usize, wrap_width: usize) -> (usize, usize) {
     if wrap_width == 0 {
         return (0, 0);
@@ -280,7 +282,7 @@ fn compute_cursor_pos(text: &str, byte_pos: usize, wrap_width: usize) -> (usize,
                 }
             }
             // Consume non-space chars
-            let space_len = word.len();
+            let space_len = word.width();
             while let Some(&c) = chars.peek() {
                 if c == ' ' {
                     break;
@@ -289,7 +291,7 @@ fn compute_cursor_pos(text: &str, byte_pos: usize, wrap_width: usize) -> (usize,
                 chars.next();
             }
 
-            let word_len = word.len();
+            let word_len = word.width();
 
             if col == 0 {
                 // Start of line — always place the word
@@ -300,8 +302,9 @@ fn compute_cursor_pos(text: &str, byte_pos: usize, wrap_width: usize) -> (usize,
             } else {
                 // Doesn't fit — wrap to next line
                 y += 1;
-                // In wrap mode, leading spaces on wrapped line are kept (trim: false)
-                col = word_len - space_len; // just the non-space part on new line
+                // Leading spaces are absorbed as end-of-line filler; only the
+                // non-space part accounts on the new line
+                col = word_len - space_len;
                 if col == 0 && space_len > 0 {
                     col = word_len; // all spaces — keep them
                 }
@@ -445,6 +448,34 @@ mod tests {
         // Move down: line 1 has 2 chars, col 2 clamps to end
         assert!(input.move_down());
         assert_eq!(input.cursor_pos, 9);
+    }
+
+    #[test]
+    fn test_compute_cursor_pos_non_ascii() {
+        // "Γεια" is 4 chars but 8 bytes; cursor must land at column 4
+        let text = "Γεια";
+        assert_eq!(compute_cursor_pos(text, text.len(), 80), (4, 0));
+
+        // Mid-word position: after "Γε" (2 chars, 4 bytes)
+        assert_eq!(compute_cursor_pos(text, 4, 80), (2, 0));
+    }
+
+    #[test]
+    fn test_compute_cursor_pos_non_ascii_wrapping() {
+        // "Γεια σου": widths 4 + 1 + 3; at wrap width 6 the second word wraps
+        let text = "Γεια σου";
+        assert_eq!(compute_cursor_pos(text, text.len(), 6), (3, 1));
+    }
+
+    #[test]
+    fn test_compute_cursor_pos_fullwidth() {
+        // Full-width CJK: each char is 1 cell-worth of 2 columns, 3 bytes
+        let text = "日本語";
+        assert_eq!(compute_cursor_pos(text, text.len(), 80), (6, 0));
+
+        // "日本 語": widths 4 + 1 + 2; at wrap width 5 the last char wraps
+        let text = "日本 語";
+        assert_eq!(compute_cursor_pos(text, text.len(), 5), (2, 1));
     }
 
     #[test]
