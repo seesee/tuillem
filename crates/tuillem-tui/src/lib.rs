@@ -89,7 +89,10 @@ pub async fn run(
         // Poll terminal events with 16ms timeout (~60fps)
         if event::poll(Duration::from_millis(16))? {
             match event::read()? {
-                CrosstermEvent::Key(key) => {
+                // Windows: crossterm emits a separate key-release event for every KEY_EVENT
+                // record; drop releases or each press is handled twice. Repeats are kept for
+                // auto-repeat on terminals that report them separately.
+                CrosstermEvent::Key(key) if !key.is_release() => {
                     app.handle_key_event(key);
                 }
                 CrosstermEvent::Mouse(mouse) => {

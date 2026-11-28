@@ -541,6 +541,7 @@ impl App {
         }
     }
 
+    /// Handles a key press or repeat event; key releases are filtered out by the caller.
     pub fn handle_key_event(&mut self, key: KeyEvent) {
         // Handle overlay keys first
         if !matches!(self.overlay, Overlay::None) {
@@ -2060,8 +2061,21 @@ impl App {
                     eprintln!("  {}\n", e);
                     eprintln!("  Press 'r' to re-edit, or any other key to discard changes.");
 
-                    // Wait for a keypress
-                    if let Ok(crossterm::event::Event::Key(key)) = crossterm::event::read() {
+                    // Wait for a keypress, skipping releases (see the note in `lib.rs`)
+                    let mut pressed_key = None;
+                    while pressed_key.is_none() {
+                        match crossterm::event::read() {
+                            Ok(crossterm::event::Event::Key(key)) if !key.is_release() => {
+                                pressed_key = Some(key);
+                            }
+                            Ok(crossterm::event::Event::Key(_)) => {}
+                            // A non-key event or a read error counts as "some other key",
+                            // i.e. discard the edits.
+                            _ => break,
+                        }
+                    }
+
+                    if let Some(key) = pressed_key {
                         let _ = execute!(std::io::stdout(), EnterAlternateScreen);
                         let _ = enable_raw_mode();
                         self.needs_redraw = true;
